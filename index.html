@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hand Recognition</title>
+    <style>
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            background: #07070e;
+            color: #e0e0f0;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            padding: 0.9rem 1.5rem;
+            background: rgba(255,255,255,0.025);
+            border-bottom: 1px solid rgba(255,255,255,0.06);
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        header h1 {
+            font-size: 1.2rem;
+            font-weight: 600;
+            background: linear-gradient(135deg, #8b77f8, #3ecfcf);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .status-pill {
+            margin-left: auto;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.07);
+            border-radius: 20px;
+            padding: 4px 12px;
+            font-size: 0.75rem;
+            color: #666;
+        }
+
+        .status-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #333;
+            transition: background 0.4s, box-shadow 0.4s;
+        }
+
+        .status-dot.loading { background: #f0a030; box-shadow: 0 0 6px #f0a03077; }
+        .status-dot.ready   { background: #3ecfcf; box-shadow: 0 0 6px #3ecfcf77; }
+        .status-dot.error   { background: #e05050; box-shadow: 0 0 6px #e0505077; }
+
+        main {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 1fr 300px;
+            gap: 1.25rem;
+            padding: 1.25rem;
+            width: 100%;
+            max-width: 1100px;
+            margin: 0 auto;
+        }
+
+        @media (max-width: 760px) {
+            main { grid-template-columns: 1fr; }
+        }
+
+        /* ── Video ── */
+        .video-wrap {
+            position: relative;
+            border-radius: 14px;
+            overflow: hidden;
+            background: #0e0e1a;
+            border: 1px solid rgba(255,255,255,0.06);
+            aspect-ratio: 4/3;
+        }
+
+        #video, #canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+        }
+
+        #video  { object-fit: cover; }
+        #canvas { pointer-events: none; }
+
+        .overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 1rem;
+            background: #0e0e1a;
+            z-index: 5;
+            transition: opacity 0.5s;
+        }
+
+        .overlay.hidden { opacity: 0; pointer-events: none; }
+
+        .spinner {
+            width: 44px; height: 44px;
+            border: 3px solid rgba(139,119,248,0.15);
+            border-top-color: #8b77f8;
+            border-radius: 50%;
+            animation: spin 0.75s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .overlay-text { font-size: 0.85rem; color: #555; }
+
+        .error-state { display: none; flex-direction: column; align-items: center; gap: 0.5rem; }
+        .error-icon  { font-size: 2.5rem; }
+        .error-msg   { font-size: 0.85rem; color: #e05050; text-align: center; max-width: 200px; }
+
+        /* ── Sidebar ── */
+        .sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .card {
+            background: #0e0e1a;
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 12px;
+            padding: 1rem;
+        }
+
+        .card-title {
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: #555;
+            margin-bottom: 0.75rem;
+        }
+
+        /* ── Hand cards ── */
+        .hand-entry {
+            border-radius: 8px;
+            background: rgba(255,255,255,0.03);
+            border: 1px solid rgba(255,255,255,0.05);
+            padding: 0.75rem;
+            margin-bottom: 0.6rem;
+        }
+        .hand-entry:last-child { margin-bottom: 0; }
+
+        .hand-meta {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .hand-badge {
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            padding: 2px 7px;
+            border-radius: 4px;
+            font-weight: 600;
+        }
+
+        .hand-badge.left  { background: rgba(139,119,248,0.2); color: #8b77f8; }
+        .hand-badge.right { background: rgba(62,207,207,0.2);  color: #3ecfcf; }
+
+        .conf-text { font-size: 0.7rem; color: #555; margin-left: auto; }
+
+        .gesture-label {
+            font-size: 1.25rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            margin-bottom: 0.6rem;
+        }
+
+        .gesture-emoji { font-size: 1.4rem; }
+
+        /* finger bars */
+        .fingers {
+            display: flex;
+            gap: 5px;
+            align-items: flex-end;
+        }
+
+        .finger-col {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 3px;
+            flex: 1;
+        }
+
+        .finger-bar {
+            width: 100%;
+            height: 32px;
+            border-radius: 6px;
+            background: rgba(255,255,255,0.06);
+            transition: background 0.12s, box-shadow 0.12s;
+        }
+
+        .finger-bar.on {
+            background: linear-gradient(180deg, #8b77f8, #3ecfcf);
+            box-shadow: 0 0 7px rgba(139,119,248,0.5);
+        }
+
+        .finger-lbl { font-size: 0.55rem; color: #444; letter-spacing: 0.04em; }
+
+        .no-hands { color: #444; font-size: 0.85rem; text-align: center; padding: 0.75rem 0; }
+
+        /* ── Stats grid ── */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.6rem;
+        }
+
+        .stat {
+            background: rgba(255,255,255,0.025);
+            border: 1px solid rgba(255,255,255,0.05);
+            border-radius: 8px;
+            padding: 0.6rem;
+            text-align: center;
+        }
+
+        .stat-val {
+            font-size: 1.5rem;
+            font-weight: 700;
+            background: linear-gradient(135deg, #8b77f8, #3ecfcf);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            line-height: 1.2;
+        }
+
+        .stat-lbl {
+            font-size: 0.65rem;
+            color: #555;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            margin-top: 2px;
+        }
+
+        /* ── Gesture legend ── */
+        .legend { display: flex; flex-direction: column; gap: 5px; }
+
+        .legend-row {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.78rem;
+            color: #666;
+        }
+
+        .legend-emoji { font-size: 1rem; width: 1.4rem; text-align: center; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>Hand Recognition</h1>
+    <div class="status-pill">
+        <div class="status-dot" id="statusDot"></div>
+        <span id="statusText">Initializing</span>
+    </div>
+</header>
+
+<main>
+    <!-- Camera feed -->
+    <div class="video-wrap">
+        <div class="overlay" id="overlay">
+            <div class="spinner" id="spinner"></div>
+            <div class="overlay-text" id="overlayText">Loading hand model…</div>
+            <div class="error-state" id="errorState">
+                <div class="error-icon">📷</div>
+                <div class="error-msg" id="errorMsg">Could not access camera.</div>
+            </div>
+        </div>
+        <video id="video" playsinline autoplay muted></video>
+        <canvas id="canvas"></canvas>
+    </div>
+
+    <!-- Sidebar -->
+    <div class="sidebar">
+        <!-- Hand gestures -->
+        <div class="card">
+            <div class="card-title">Detected Hands</div>
+            <div id="handsContainer">
+                <div class="no-hands">No hands in frame</div>
+            </div>
+        </div>
+
+        <!-- Stats -->
+        <div class="card">
+            <div class="card-title">Live Stats</div>
+            <div class="stats-grid">
+                <div class="stat">
+                    <div class="stat-val" id="statHands">0</div>
+                    <div class="stat-lbl">Hands</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-val" id="statFPS">0</div>
+                    <div class="stat-lbl">FPS</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-val" id="statFingers">0</div>
+                    <div class="stat-lbl">Fingers Up</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-val" id="statLandmarks">0</div>
+                    <div class="stat-lbl">Landmarks</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Gesture guide -->
+        <div class="card">
+            <div class="card-title">Gesture Guide</div>
+            <div class="legend">
+                <div class="legend-row"><span class="legend-emoji">✋</span> Open Hand</div>
+                <div class="legend-row"><span class="legend-emoji">✊</span> Fist</div>
+                <div class="legend-row"><span class="legend-emoji">👍</span> Thumbs Up</div>
+                <div class="legend-row"><span class="legend-emoji">✌️</span> Peace</div>
+                <div class="legend-row"><span class="legend-emoji">☝️</span> Pointing</div>
+                <div class="legend-row"><span class="legend-emoji">🤘</span> Rock On</div>
+                <div class="legend-row"><span class="legend-emoji">👌</span> OK Sign</div>
+                <div class="legend-row"><span class="legend-emoji">🤙</span> Call Me</div>
+            </div>
+        </div>
+    </div>
+</main>
+
+<!-- MediaPipe via CDN -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+<script>
+const video     = document.getElementById('video');
+const canvas    = document.getElementById('canvas');
+const ctx       = canvas.getContext('2d');
+const overlay   = document.getElementById('overlay');
+const spinner   = document.getElementById('spinner');
+const overlayText = document.getElementById('overlayText');
+const errorState  = document.getElementById('errorState');
+const errorMsg    = document.getElementById('errorMsg');
+const statusDot   = document.getElementById('statusDot');
+const statusText  = document.getElementById('statusText');
+const handsContainer = document.getElementById('handsContainer');
+const statHands    = document.getElementById('statHands');
+const statFPS      = document.getElementById('statFPS');
+const statFingers  = document.getElementById('statFingers');
+const statLandmarks = document.getElementById('statLandmarks');
+
+// ── FPS tracking ──
+let fpsFrameCount = 0;
+let fpsLastTime = performance.now();
+let fps = 0;
+
+function tickFPS() {
+    fpsFrameCount++;
+    const now = performance.now();
+    const elapsed = now - fpsLastTime;
+    if (elapsed >= 1000) {
+        fps = Math.round(fpsFrameCount * 1000 / elapsed);
+        fpsFrameCount = 0;
+        fpsLastTime = now;
+    }
+}
+
+// ── Gesture classification ──
+function getFingerStates(lm) {
+    return [
+        lm[4].y < lm[5].y,   // thumb  (compare to index MCP)
+        lm[8].y < lm[6].y,   // index  (tip vs PIP)
+        lm[12].y < lm[10].y, // middle
+        lm[16].y < lm[14].y, // ring
+        lm[20].y < lm[18].y, // pinky
+    ];
+}
+
+function classifyGesture(lm, states) {
+    const [thumb, index, middle, ring, pinky] = states;
+    const fourCount = [index, middle, ring, pinky].filter(Boolean).length;
+
+    // OK sign: thumb tip close to index tip
+    const okDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+    if (okDist < 0.07 && middle && ring && pinky)
+        return { name: 'OK Sign', emoji: '👌' };
+
+    if (fourCount === 4)
+        return { name: 'Open Hand', emoji: '✋' };
+
+    if (fourCount === 0 && thumb)
+        return { name: 'Thumbs Up', emoji: '👍' };
+
+    if (fourCount === 0)
+        return { name: 'Fist', emoji: '✊' };
+
+    if (index && middle && !ring && !pinky)
+        return { name: 'Peace', emoji: '✌️' };
+
+    if (index && !middle && !ring && !pinky)
+        return { name: 'Pointing', emoji: '☝️' };
+
+    if (index && !middle && !ring && pinky)
+        return { name: 'Rock On', emoji: '🤘' };
+
+    if (!index && !middle && !ring && pinky && thumb)
+        return { name: 'Call Me', emoji: '🤙' };
+
+    if (index && middle && ring && !pinky)
+        return { name: 'Three', emoji: '3️⃣' };
+
+    if (!index && !middle && !ring && pinky)
+        return { name: 'Pinky', emoji: '🤙' };
+
+    return { name: 'Custom', emoji: '🤔' };
+}
+
+// ── UI update ──
+function buildHandCard(lm, label, score) {
+    const states     = getFingerStates(lm);
+    const { name, emoji } = classifyGesture(lm, states);
+    // Swap label because we mirror the display
+    const displayLabel = label === 'Left' ? 'Right' : 'Left';
+    const fingerNames  = ['T', 'I', 'M', 'R', 'P'];
+
+    const barsHtml = states.map((on, i) => `
+        <div class="finger-col">
+            <div class="finger-bar ${on ? 'on' : ''}"></div>
+            <span class="finger-lbl">${fingerNames[i]}</span>
+        </div>`).join('');
+
+    return `
+        <div class="hand-entry">
+            <div class="hand-meta">
+                <span class="hand-badge ${displayLabel.toLowerCase()}">${displayLabel}</span>
+                <span class="conf-text">${Math.round(score * 100)}%</span>
+            </div>
+            <div class="gesture-label">
+                <span class="gesture-emoji">${emoji}</span> ${name}
+            </div>
+            <div class="fingers">${barsHtml}</div>
+        </div>`;
+}
+
+function updateUI(results) {
+    tickFPS();
+    statFPS.textContent = fps;
+
+    if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+        handsContainer.innerHTML = '<div class="no-hands">No hands in frame</div>';
+        statHands.textContent    = '0';
+        statFingers.textContent  = '0';
+        statLandmarks.textContent = '0';
+        return;
+    }
+
+    const hands = results.multiHandLandmarks;
+    const handedness = results.multiHandedness;
+    let totalFingers = 0;
+
+    handsContainer.innerHTML = hands.map((lm, i) => {
+        const label = handedness[i]?.label ?? 'Unknown';
+        const score = handedness[i]?.score ?? 1;
+        const states = getFingerStates(lm);
+        totalFingers += states.filter(Boolean).length;
+        return buildHandCard(lm, label, score);
+    }).join('');
+
+    statHands.textContent     = hands.length;
+    statFingers.textContent   = totalFingers;
+    statLandmarks.textContent = hands.length * 21;
+}
+
+// ── Drawing ──
+function drawResults(results) {
+    canvas.width  = video.videoWidth  || 1280;
+    canvas.height = video.videoHeight || 720;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (!results.multiHandLandmarks) return;
+
+    for (const lm of results.multiHandLandmarks) {
+        // Skeleton connectors
+        drawConnectors(ctx, lm, HAND_CONNECTIONS, {
+            color: 'rgba(139,119,248,0.6)',
+            lineWidth: 2,
+        });
+        // Joint dots
+        drawLandmarks(ctx, lm, {
+            color: '#3ecfcf',
+            fillColor: 'rgba(62,207,207,0.3)',
+            lineWidth: 1,
+            radius: 4,
+        });
+    }
+}
+
+// ── MediaPipe setup ──
+function setStatus(state, text) {
+    statusDot.className  = `status-dot ${state}`;
+    statusText.textContent = text;
+}
+
+const hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+});
+
+hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.7,
+    minTrackingConfidence: 0.5,
+});
+
+hands.onResults((results) => {
+    drawResults(results);
+    updateUI(results);
+});
+
+// ── Camera startup ──
+setStatus('loading', 'Loading model');
+
+async function startCamera() {
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+        });
+        video.srcObject = stream;
+        await new Promise((res) => { video.onloadedmetadata = res; });
+
+        setStatus('loading', 'Starting camera');
+
+        const camera = new Camera(video, {
+            onFrame: async () => { await hands.send({ image: video }); },
+            width: 1280,
+            height: 720,
+        });
+
+        await camera.start();
+        overlay.classList.add('hidden');
+        setStatus('ready', 'Running');
+
+    } catch (err) {
+        spinner.style.display = 'none';
+        overlayText.style.display = 'none';
+        errorState.style.display  = 'flex';
+        errorMsg.textContent = err.name === 'NotAllowedError'
+            ? 'Camera permission denied. Please allow camera access and reload.'
+            : `Error: ${err.message}`;
+        setStatus('error', 'Error');
+    }
+}
+
+startCamera();
+</script>
+</body>
+</html>
